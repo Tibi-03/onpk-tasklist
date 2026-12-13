@@ -1,0 +1,6 @@
+Open the TaskList UI locally:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/frontend 3003:{{ .Values.service.port }}
+
+Browse to http://localhost:3003 or check from a second terminal:
+  curl -fsS http://localhost:3003/version
+  curl -fsS http://localhost:3003/api/info

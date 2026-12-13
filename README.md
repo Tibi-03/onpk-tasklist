@@ -64,3 +64,164 @@ Both of those are a pass.
   pipeline, that is how you prove the running version is the one you built.
 - The footer also shows which backend instance answered. When you scale to more
   than one replica, watch it change.
+
+## ONPK implementation: Docker
+
+The frontend and backend use separate Dockerfiles. MongoDB uses the official
+`mongo:7` image. This section documents the completed Docker stage.
+
+### Build locally
+
+From the repository root:
+
+```bash
+docker build -t frontend:1.0.1 ./frontend
+docker build -t backend:1.0.1 ./backend
+```
+
+Both images use `node:22`. Each Dockerfile copies `package.json` first and
+installs production dependencies with `npm install --omit=dev`. It then copies
+`server.js` and, for the frontend, `public/`. This order lets Docker reuse the
+dependency layer when only application files change.
+
+### Published images
+
+Both [frontend](https://hub.docker.com/r/tibike179/tasklist-frontend/tags) and
+[backend](https://hub.docker.com/r/tibike179/tasklist-backend/tags) have tags
+`1.0.0` and `1.0.1` on Docker Hub. Release `1.0.1` adds non-root execution and
+a `.dockerignore` to each build context.
+
+```bash
+docker pull tibike179/tasklist-frontend:1.0.1
+docker pull tibike179/tasklist-backend:1.0.1
+```
+
+### Run and verify each component
+
+These commands use the locally built images. To run the published images,
+use the full Docker Hub names from the pull commands. Host ports `3002` and
+`8082` allow these tests to run alongside containers using `3000` and `8080`.
+
+```bash
+docker run --rm -d --name frontend-101-test -p 3002:3000 -e APP_VERSION=1.0.1 frontend:1.0.1
+docker run --rm -d --name backend-101-test -p 8082:8080 -e APP_VERSION=1.0.1 backend:1.0.1
+
+curl -fsS http://localhost:3002/version
+curl -fsS http://localhost:8082/api/info
+```
+
+| Check | Observed result |
+| --- | --- |
+| Frontend `/version` | `"version":"1.0.1"` |
+| Backend `/api/info` | `"version":"1.0.1"`, `"databaseConnected":false` |
+
+Both responses also report the container instance. With the frontend and
+backend tested independently, the UI at [localhost:3002](http://localhost:3002)
+is expected to report that the backend is unreachable.
+
+```bash
+docker stop frontend-101-test backend-101-test
+```
+
+### Non-root execution
+
+Each Dockerfile sets `USER node` after installing dependencies. Both checks
+returned `uid=1000(node) gid=1000(node)`.
+
+```bash
+docker run --rm frontend:1.0.1 id
+docker run --rm backend:1.0.1 id
+```
+
+### Build context and image size
+
+Each `.dockerignore` excludes local `node_modules/`, `npm-debug.log*` and
+`.env`. The table compares the `CONTENT SIZE` column from `docker image ls`.
+
+| Component | Before `.dockerignore` (`before-ignore`) | After `.dockerignore` (`1.0.1`) |
+| --- | ---: | ---: |
+| Frontend | 412 MB | 412 MB |
+| Backend | 417 MB | 417 MB |
+
+The reported sizes were identical at the displayed precision. Both Dockerfiles
+already copied only the files and directories needed to run their component.
+
+## ONPK implementation: Helm
+
+The application is installed as three releases in the same namespace.
+Each chart documents its values and prints access or verification instructions.
+
+| Chart | Component documentation |
+| --- | --- |
+| `charts/frontend` | [Frontend chart](charts/frontend/README.md) |
+| `charts/backend` | [Backend chart](charts/backend/README.md) |
+| `charts/mongodb` | [MongoDB chart](charts/mongodb/README.md) |
+
+### Install on Minikube
+
+From the repository root, use the `onpk` Minikube profile. The MongoDB
+chart creates the Secret referenced by the backend release. The frontend
+uses ClusterIP locally and exposes the configured Service port through a
+port-forward.
+
+```bash
+minikube start -p onpk --driver=docker
+
+helm upgrade --install tasklist-mongodb ./charts/mongodb \
+  --kube-context onpk -n tasklist --create-namespace --wait --timeout 5m
+
+helm upgrade --install tasklist-backend ./charts/backend \
+  --kube-context onpk -n tasklist --wait --timeout 5m \
+  --set mongo.secretName=tasklist-mongodb-auth
+
+helm upgrade --install tasklist-frontend ./charts/frontend \
+  --kube-context onpk -n tasklist --wait --timeout 5m
+
+kubectl --context onpk -n tasklist port-forward svc/frontend 3003:80
+```
+
+Open [localhost:3003](http://localhost:3003) and create, complete and delete a
+task. From a second terminal, check the API through the frontend:
+
+```bash
+curl -fsS http://localhost:3003/api/info
+```
+
+The expected result includes version `1.0.1`, a backend pod name in
+`instance` and `databaseConnected: true`.
+
+### Verify backend scaling
+
+```bash
+helm upgrade tasklist-backend ./charts/backend \
+  --kube-context onpk -n tasklist --wait --timeout 5m \
+  --set replicaCount=3 --set mongo.secretName=tasklist-mongodb-auth
+
+kubectl --context onpk -n tasklist get pods -l app=tasklist,tier=backend
+kubectl --context onpk -n tasklist get endpointslice \
+  -l kubernetes.io/service-name=tasklist-backend
+```
+
+The test produced three ready backend pods and three Service endpoints.
+Requests sent from the frontend pod to the backend Service over separate TCP
+connections reached all three replicas. Each returned version `1.0.1` and
+`databaseConnected: true`.
+
+### Chart validation and probes
+
+Each chart defines CPU and memory requests and limits and includes a
+`values.schema.json`. To verify validation, lint the defaults and try an
+invalid frontend Service type. The final command is expected to fail.
+
+```bash
+for chart in frontend backend mongodb; do
+  helm lint "./charts/$chart" || break
+done
+
+helm template frontend ./charts/frontend --set service.type=NodePor
+```
+
+The frontend uses `/healthz` for liveness and readiness. The backend uses
+`/healthz` for liveness and `GET /api/todos` for database-aware readiness.
+MongoDB uses TCP startup, liveness and readiness probes. MongoDB storage is
+ephemeral because the chart uses `emptyDir`.

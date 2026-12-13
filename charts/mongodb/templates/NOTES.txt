@@ -1,0 +1,8 @@
+MongoDB is available in namespace {{ .Release.Namespace }} at:
+  tasklist-mongodb:{{ .Values.service.port }}
+
+Set the backend chart value mongo.secretName to {{ .Values.auth.secretName }}.
+The connection URI is stored under the MONGO_URL key.
+
+Check rollout status:
+  kubectl -n {{ .Release.Namespace }} rollout status deployment/tasklist-mongodb --timeout=120s

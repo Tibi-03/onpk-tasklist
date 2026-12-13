@@ -1,0 +1,11 @@
+The backend Service is available in namespace {{ .Release.Namespace }} at:
+  http://tasklist-backend:{{ .Values.service.port }}
+
+The backend reads the MongoDB URI from Secret {{ .Values.mongo.secretName }},
+key {{ .Values.mongo.secretKey }}.
+
+To check the API locally:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/tasklist-backend 8083:{{ .Values.service.port }}
+
+From a second terminal:
+  curl -fsS http://localhost:8083/api/info

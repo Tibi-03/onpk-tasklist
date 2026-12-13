@@ -1,0 +1,18 @@
+image:
+  repository: mongo
+  tag: "7"
+
+service:
+  type: ClusterIP
+  port: 27017
+
+auth:
+  secretName: tasklist-mongodb-auth
+
+resources:
+  requests:
+    cpu: "100m"
+    memory: "256Mi"
+  limits:
+    cpu: "500m"
+    memory: "1Gi"
