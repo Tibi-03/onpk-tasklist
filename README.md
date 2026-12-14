@@ -236,8 +236,9 @@ Git. This setup keeps access to the local Kubernetes API inside the cluster.
 ### Publish a release
 
 Configure the GitHub Actions repository secret `DOCKERHUB_TOKEN` with a
-Docker Hub token that can push to both repositories. Push a release tag in the
-form `vMAJOR.MINOR.PATCH`. For example, from a commit containing the workflow:
+Docker Hub token that can push to both repositories. From a commit containing
+the workflow, push an unused release tag in the form `vMAJOR.MINOR.PATCH`.
+The verification below used:
 
 ```bash
 git tag v1.0.4
@@ -275,8 +276,8 @@ stays at three replicas with the same MongoDB Secret. MongoDB remains managed
 by its separate Helm release. Keep version changes for the frontend and backend
 in Git once Flux manages them.
 
-The initial GitOps version is `1.0.3`, already published to Docker Hub. Open the
-frontend port-forward again if the rollout closed it and check both endpoints:
+Flux deploys the version currently recorded in `gitops/releases/release.env`.
+Open the frontend port-forward and check both endpoints:
 
 ```bash
 kubectl --context onpk -n tasklist port-forward svc/frontend 3003:80
@@ -289,8 +290,21 @@ curl -fsS http://localhost:3003/version
 curl -fsS http://localhost:3003/api/info
 ```
 
-The version of both components should match `gitops/releases/release.env` and
-the backend should report `databaseConnected: true`. To demonstrate the full
-automated path, push a new release tag after the initial reconciliation and
-verify the workflow's promotion commit, the Flux release status and the new
-version in the TaskList footer.
+Both components should report the version in `gitops/releases/release.env`,
+and the backend should report `databaseConnected: true`.
+
+### Verified rollout
+
+The Minikube deployment started at `1.0.3`. Pushing Git tag `v1.0.4` triggered
+GitHub Actions run #3. Both the publish and promotion jobs succeeded. The
+workflow published the two Docker Hub images with tag `1.0.4` and recorded
+`VERSION=1.0.4` on `main`. Flux reconciled both Helm releases automatically.
+
+| Endpoint | Observed result after rollout |
+| --- | --- |
+| Frontend `/version` | `version: 1.0.4` |
+| Backend `/api/info` via the frontend | `version: 1.0.4`, `databaseConnected: true` |
+
+During the rollout, the frontend pod selected by `kubectl port-forward` was
+replaced and the local tunnel closed. Running the same port-forward command
+again restored access to the frontend on port `3003`.
