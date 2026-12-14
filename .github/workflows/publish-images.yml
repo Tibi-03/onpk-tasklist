@@ -1,0 +1,71 @@
+name: Build and publish TaskList images
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+env:
+  DOCKERHUB_USERNAME: tibike179
+
+jobs:
+  publish:
+    if: ${{ !github.event.deleted }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out the tagged commit
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Read version from Git tag
+        shell: bash
+        run: |
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$ ]]; then
+            echo "Expected a release tag in the form vMAJOR.MINOR.PATCH." >&2
+            exit 1
+          fi
+
+          echo "APP_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+
+      - name: Build frontend and backend
+        run: |
+          docker build --tag "$DOCKERHUB_USERNAME/tasklist-frontend:$APP_VERSION" ./frontend
+          docker build --tag "$DOCKERHUB_USERNAME/tasklist-backend:$APP_VERSION" ./backend
+
+      - name: Smoke-test both images
+        shell: bash
+        run: |
+          trap 'docker stop tasklist-ci-frontend tasklist-ci-backend >/dev/null 2>&1 || true' EXIT
+
+          docker run --detach --rm --name tasklist-ci-frontend \
+            -p 127.0.0.1:13000:3000 -e APP_VERSION \
+            "$DOCKERHUB_USERNAME/tasklist-frontend:$APP_VERSION"
+
+          docker run --detach --rm --name tasklist-ci-backend \
+            -p 127.0.0.1:18080:8080 -e APP_VERSION \
+            "$DOCKERHUB_USERNAME/tasklist-backend:$APP_VERSION"
+
+          curl -fsS --retry 10 --retry-connrefused --retry-delay 1 --max-time 5 \
+            http://127.0.0.1:13000/version |
+            jq -e --arg version "$APP_VERSION" '.version == $version'
+
+          curl -fsS --retry 10 --retry-connrefused --retry-delay 1 --max-time 5 \
+            http://127.0.0.1:18080/api/info |
+            jq -e --arg version "$APP_VERSION" '.version == $version and .databaseConnected == false'
+
+      - name: Sign in to Docker Hub
+        env:
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          printf '%s' "$DOCKERHUB_TOKEN" |
+            docker login --username "$DOCKERHUB_USERNAME" --password-stdin
+
+      - name: Push both release images
+        run: |
+          docker push "$DOCKERHUB_USERNAME/tasklist-frontend:$APP_VERSION"
+          docker push "$DOCKERHUB_USERNAME/tasklist-backend:$APP_VERSION"
