@@ -15,6 +15,8 @@ jobs:
   publish:
     if: ${{ !github.event.deleted }}
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
 
     steps:
       - name: Check out the tagged commit
@@ -23,6 +25,7 @@ jobs:
           persist-credentials: false
 
       - name: Read version from Git tag
+        id: version
         shell: bash
         run: |
           if [[ ! "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$ ]]; then
@@ -31,6 +34,7 @@ jobs:
           fi
 
           echo "APP_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
 
       - name: Build frontend and backend
         run: |
@@ -94,3 +98,53 @@ jobs:
         run: |
           docker push "$DOCKERHUB_USERNAME/tasklist-frontend:$APP_VERSION"
           docker push "$DOCKERHUB_USERNAME/tasklist-backend:$APP_VERSION"
+
+  promote:
+    name: Promote published images in Git
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v6
+        with:
+          ref: main
+
+      - name: Record the desired deployment version
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.publish.outputs.version }}
+        run: |
+          version_file=gitops/releases/release.env
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+
+          for attempt in 1 2 3; do
+            git fetch --no-tags origin refs/heads/main
+            git switch --detach FETCH_HEAD
+
+            current_version=$(sed -n 's/^VERSION=//p' "$version_file")
+            if [[ ! "$current_version" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]; then
+              echo "Invalid desired version in $version_file." >&2
+              exit 1
+            fi
+
+            newest_version=$(printf '%s\n' "$current_version" "$RELEASE_VERSION" | sort -V | tail -n 1)
+            if [[ "$newest_version" == "$current_version" ]]; then
+              echo "Git already requests $current_version."
+              exit 0
+            fi
+
+            printf 'VERSION=%s\n' "$RELEASE_VERSION" > "$version_file"
+            git add -- "$version_file"
+            git commit -m "Deploy TaskList $RELEASE_VERSION"
+            if git push origin HEAD:refs/heads/main; then
+              exit 0
+            fi
+            sleep "$attempt"
+          done
+
+          echo "Could not update the desired version on main." >&2
+          exit 1

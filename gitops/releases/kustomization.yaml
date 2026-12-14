@@ -1,0 +1,14 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: tasklist
+resources:
+  - backend.yaml
+  - frontend.yaml
+configMapGenerator:
+  - name: tasklist-release
+    envs:
+      - release.env
+generatorOptions:
+  disableNameSuffixHash: true
+  labels:
+    reconcile.fluxcd.io/watch: Enabled

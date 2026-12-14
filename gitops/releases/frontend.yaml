@@ -1,0 +1,28 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: tasklist-frontend
+  namespace: tasklist
+spec:
+  interval: 1m
+  releaseName: tasklist-frontend
+  targetNamespace: tasklist
+  storageNamespace: tasklist
+  dependsOn:
+    - name: tasklist-backend
+  chart:
+    spec:
+      chart: ./charts/frontend
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: tasklist
+  valuesFrom:
+    - kind: ConfigMap
+      name: tasklist-release
+      valuesKey: VERSION
+      targetPath: image.tag
+    - kind: ConfigMap
+      name: tasklist-release
+      valuesKey: VERSION
+      targetPath: appVersion

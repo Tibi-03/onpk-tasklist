@@ -225,3 +225,72 @@ The frontend uses `/healthz` for liveness and readiness. The backend uses
 `/healthz` for liveness and `GET /api/todos` for database-aware readiness.
 MongoDB uses TCP startup, liveness and readiness probes. MongoDB storage is
 ephemeral because the chart uses `emptyDir`.
+
+## ONPK implementation: CI/CD
+
+GitHub Actions uses the existing Dockerfiles and builds both images on a tagged
+commit. The smoke tests check the version exposed by each image before pushing
+to Docker Hub. Flux runs inside Minikube and reconciles the desired release from
+Git. This setup keeps access to the local Kubernetes API inside the cluster.
+
+### Publish a release
+
+Configure the GitHub Actions repository secret `DOCKERHUB_TOKEN` with a
+Docker Hub token that can push to both repositories. Push a release tag in the
+form `vMAJOR.MINOR.PATCH`. For example, from a commit containing the workflow:
+
+```bash
+git tag v1.0.4
+git push origin v1.0.4
+```
+
+The workflow removes the leading `v`, builds and tests both images, then pushes
+them with the resulting tag. After both pushes succeed, a separate job updates
+`gitops/releases/release.env` on `main`. Flux passes that version to the
+`image.tag` and `appVersion` values of both Helm releases. The promotion job
+needs permission to push the version commit to `main`.
+
+### Enable CD on the existing Minikube deployment
+
+Push the GitOps files to `main` first. The namespace `tasklist`, MongoDB release
+and Secret `tasklist-mongodb-auth` must already exist from the Helm stage.
+Bootstrap Flux and register the repository:
+
+```bash
+kubectl --context onpk apply --server-side \
+  -f https://github.com/fluxcd/flux2/releases/latest/download/install.yaml
+
+kubectl --context onpk -n flux-system wait --for=condition=Available \
+  deployment/source-controller deployment/kustomize-controller deployment/helm-controller \
+  --timeout=300s
+
+kubectl --context onpk apply -f gitops/sync.yaml
+kubectl --context onpk -n tasklist wait --for=condition=Ready \
+  kustomization/tasklist --timeout=300s
+kubectl --context onpk -n tasklist get gitrepositories,kustomizations,helmreleases
+```
+
+Flux uses the existing Helm release names and storage namespace. The backend
+stays at three replicas with the same MongoDB Secret. MongoDB remains managed
+by its separate Helm release. Keep version changes for the frontend and backend
+in Git once Flux manages them.
+
+The initial GitOps version is `1.0.3`, already published to Docker Hub. Open the
+frontend port-forward again if the rollout closed it and check both endpoints:
+
+```bash
+kubectl --context onpk -n tasklist port-forward svc/frontend 3003:80
+```
+
+In another terminal:
+
+```bash
+curl -fsS http://localhost:3003/version
+curl -fsS http://localhost:3003/api/info
+```
+
+The version of both components should match `gitops/releases/release.env` and
+the backend should report `databaseConnected: true`. To demonstrate the full
+automated path, push a new release tag after the initial reconciliation and
+verify the workflow's promotion commit, the Flux release status and the new
+version in the TaskList footer.
