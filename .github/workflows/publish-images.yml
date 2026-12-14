@@ -40,23 +40,48 @@ jobs:
       - name: Smoke-test both images
         shell: bash
         run: |
-          trap 'docker stop tasklist-ci-frontend tasklist-ci-backend >/dev/null 2>&1 || true' EXIT
+          cleanup() {
+            local status=$?
+            if (( status != 0 )); then
+              for container in tasklist-ci-frontend tasklist-ci-backend; do
+                echo "Logs for $container:" >&2
+                docker logs --tail 50 "$container" >&2 || true
+              done
+            fi
+            docker rm --force tasklist-ci-frontend tasklist-ci-backend >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
 
-          docker run --detach --rm --name tasklist-ci-frontend \
+          wait_for_http() {
+            local url="$1"
+            local attempt response
+            for attempt in {1..12}; do
+              if response=$(curl -fsS --max-time 2 "$url"); then
+                printf '%s\n' "$response"
+                return 0
+              fi
+              if (( attempt < 12 )); then
+                sleep 1
+              fi
+            done
+            echo "Timed out waiting for $url" >&2
+            return 1
+          }
+
+          docker run --detach --name tasklist-ci-frontend \
             -p 127.0.0.1:13000:3000 -e APP_VERSION \
             "$DOCKERHUB_USERNAME/tasklist-frontend:$APP_VERSION"
 
-          docker run --detach --rm --name tasklist-ci-backend \
+          docker run --detach --name tasklist-ci-backend \
             -p 127.0.0.1:18080:8080 -e APP_VERSION \
             "$DOCKERHUB_USERNAME/tasklist-backend:$APP_VERSION"
 
-          curl -fsS --retry 10 --retry-connrefused --retry-delay 1 --max-time 5 \
-            http://127.0.0.1:13000/version |
-            jq -e --arg version "$APP_VERSION" '.version == $version'
+          frontend_response=$(wait_for_http http://127.0.0.1:13000/version)
+          jq -e --arg version "$APP_VERSION" '.version == $version' <<< "$frontend_response"
 
-          curl -fsS --retry 10 --retry-connrefused --retry-delay 1 --max-time 5 \
-            http://127.0.0.1:18080/api/info |
-            jq -e --arg version "$APP_VERSION" '.version == $version and .databaseConnected == false'
+          backend_response=$(wait_for_http http://127.0.0.1:18080/api/info)
+          jq -e --arg version "$APP_VERSION" \
+            '.version == $version and .databaseConnected == false' <<< "$backend_response"
 
       - name: Sign in to Docker Hub
         env:
