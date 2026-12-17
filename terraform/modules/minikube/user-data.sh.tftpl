@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -o Acquire::Retries=3
+apt-get install -y --no-install-recommends ca-certificates curl docker.io git
+systemctl enable --now docker
+usermod -aG docker ubuntu
+
+download_dir=$(mktemp -d)
+trap 'rm -rf "$download_dir"' EXIT
+cd "$download_dir"
+
+download() {
+  curl --fail --silent --show-error --location --retry 4 --retry-all-errors \
+    --connect-timeout 10 --max-time 180 --output "$2" "$1"
+}
+
+verify_sha() {
+  local expected
+  expected=$(awk 'NR == 1 {print $1; exit}' "$2")
+  printf '%s  %s\n' "$expected" "$1" | sha256sum --check
+}
+
+minikube_url=https://github.com/kubernetes/minikube/releases/download/v1.39.0/minikube-linux-amd64
+kubectl_url=https://dl.k8s.io/release/v1.37.0/bin/linux/amd64/kubectl
+helm_url=https://get.helm.sh/helm-v4.0.4-linux-amd64.tar.gz
+
+download "$minikube_url" minikube
+download "$minikube_url.sha256" minikube.sha256
+verify_sha minikube minikube.sha256
+install -m 0755 minikube /usr/local/bin/minikube
+
+download "$kubectl_url" kubectl
+download "$kubectl_url.sha256" kubectl.sha256
+verify_sha kubectl kubectl.sha256
+install -m 0755 kubectl /usr/local/bin/kubectl
+
+download "$helm_url" helm.tar.gz
+download "$helm_url.sha256sum" helm.sha256
+verify_sha helm.tar.gz helm.sha256
+tar -xzf helm.tar.gz linux-amd64/helm
+install -m 0755 linux-amd64/helm /usr/local/bin/helm
+
+install -d -o ubuntu -g ubuntu /opt/tasklist
+runuser -u ubuntu -- git -C /opt/tasklist init -q
+runuser -u ubuntu -- git -C /opt/tasklist fetch --depth 1 \
+  https://github.com/Tibi-03/onpk-tasklist.git '${chart_ref}'
+runuser -u ubuntu -- git -C /opt/tasklist checkout --detach FETCH_HEAD
+
+cat > /usr/local/sbin/tasklist-start <<'SCRIPT'
+#!/usr/bin/env bash
+set -euo pipefail
+
+minikube start -p onpk --driver=docker --container-runtime=containerd \
+  --kubernetes-version=v1.37.0 --cpus=2 --memory=3000mb \
+  --ports='${node_port}:${node_port}' --wait-timeout=8m
+
+cd /opt/tasklist
+helm upgrade --install tasklist-mongodb ./charts/mongodb \
+  --kube-context onpk --namespace tasklist --create-namespace --wait --timeout 5m
+
+helm upgrade --install tasklist-backend ./charts/backend \
+  --kube-context onpk --namespace tasklist --wait --timeout 5m \
+  --set mongo.secretName=tasklist-mongodb-auth \
+  --set-string image.tag='${app_version}' --set-string appVersion='${app_version}'
+
+helm upgrade --install tasklist-frontend ./charts/frontend \
+  --kube-context onpk --namespace tasklist --wait --timeout 5m \
+  --set service.type=NodePort --set service.nodePort='${node_port}' \
+  --set-string image.tag='${app_version}' --set-string appVersion='${app_version}'
+SCRIPT
+chmod 0755 /usr/local/sbin/tasklist-start
+
+cat > /etc/systemd/system/tasklist-minikube.service <<'UNIT'
+[Unit]
+Description=Start Minikube and deploy TaskList
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+User=ubuntu
+Environment=HOME=/home/ubuntu
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/local/sbin/tasklist-start
+RemainAfterExit=true
+TimeoutStartSec=30min
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now tasklist-minikube.service

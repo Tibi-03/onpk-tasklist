@@ -308,3 +308,8 @@ workflow published the two Docker Hub images with tag `1.0.4` and recorded
 During the rollout, the frontend pod selected by `kubectl port-forward` was
 replaced and the local tunnel closed. Running the same port-forward command
 again restored access to the frontend on port `3003`.
+
+## ONPK implementation: AWS
+
+See the [AWS deployment guide](terraform/README.md) for the modular Terraform
+configuration, state bootstrap, EC2 deployment, verification, and cleanup.

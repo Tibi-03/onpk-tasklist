@@ -10,6 +10,7 @@ The frontend proxies API requests to the backend Service in the same namespace.
 | `appVersion` | Value exposed by the UI and `/version`. |
 | `backendUrl` | Backend URL. The default points to `http://tasklist-backend:8080`. |
 | `service.type`, `service.port` | Service type and port. The local configuration uses ClusterIP on port 80. |
+| `service.nodePort` | Optional fixed NodePort. The EC2 deployment sets it to match the instance security group and Minikube port mapping. |
 | `resources.requests`, `resources.limits` | CPU and memory settings for the container. |
 
 For local testing, use the port-forward printed in the Helm release notes.

@@ -1,0 +1,6 @@
+config = {
+  operator_cidr  = "203.0.113.10/32"
+  ssh_public_key = "ssh-ed25519 REPLACE_WITH_YOUR_PUBLIC_KEY"
+  app_version    = "1.0.4"
+  chart_ref      = "main"
+}

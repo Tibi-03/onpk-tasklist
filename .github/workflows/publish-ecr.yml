@@ -1,0 +1,63 @@
+name: Publish TaskList images to Amazon ECR
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Existing Git release tag (for example v1.0.4)
+        required: true
+        type: string
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+
+    env:
+      AWS_REGION: eu-north-1
+
+    steps:
+      - name: Validate release tag
+        id: release
+        env:
+          REQUESTED_RELEASE: ${{ inputs.release }}
+        shell: bash
+        run: |
+          if [[ ! "$REQUESTED_RELEASE" =~ ^v(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$ ]]; then
+            echo "Use a Git tag in the form vMAJOR.MINOR.PATCH." >&2
+            exit 1
+          fi
+          echo "ref=refs/tags/$REQUESTED_RELEASE" >> "$GITHUB_OUTPUT"
+          echo "APP_VERSION=${REQUESTED_RELEASE#v}" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ steps.release.outputs.ref }}
+          persist-credentials: false
+
+      - uses: aws-actions/configure-aws-credentials@v6.3.2
+        with:
+          role-to-assume: ${{ vars.TASKLIST_ECR_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Build and publish both ECR images
+        shell: bash
+        run: |
+          account_id=$(aws sts get-caller-identity --query Account --output text)
+          registry="$account_id.dkr.ecr.$AWS_REGION.amazonaws.com"
+          aws ecr get-login-password | docker login --username AWS --password-stdin "$registry"
+
+          for component in frontend backend; do
+            repository="onpk-tasklist-$component"
+            if aws ecr describe-images --repository-name "$repository" \
+              --image-ids "imageTag=$APP_VERSION" >/dev/null 2>&1; then
+              echo "$repository:$APP_VERSION is already published."
+              continue
+            fi
+            image="$registry/$repository:$APP_VERSION"
+            docker build --tag "$image" "./$component"
+            docker push "$image"
+          done
