@@ -4,6 +4,8 @@ image:
   repository: tibike179/tasklist-frontend
   tag: "1.0.1"
 
+imagePullSecrets: []
+
 appVersion: "1.0.1"
 backendUrl: "http://tasklist-backend:8080"
 

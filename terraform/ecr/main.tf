@@ -31,13 +31,13 @@ data "aws_iam_policy_document" "github_trust" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:Tibi-03/onpk-tasklist:ref:refs/heads/main"]
+      values = ["repo:Tibi-03@101042817/onpk-tasklist@1466679612:ref:refs/heads/main"]
     }
   }
 }
 
 resource "aws_iam_role" "github_ecr" {
-  name               = "${local.name}-github-ecr"
+  name               = "onpk-tasklist-github-ecr"
   assume_role_policy = data.aws_iam_policy_document.github_trust.json
 }
 

@@ -8,12 +8,13 @@ variable "vpc_cidr" {
 
 variable "config" {
   type = object({
-    operator_cidr  = string
-    ssh_public_key = string
-    app_version    = optional(string, "1.0.4")
-    chart_ref      = optional(string, "main")
-    instance_type  = optional(string, "t3.medium")
-    node_port      = optional(number, 30080)
+    operator_cidr        = string
+    ssh_public_key       = string
+    app_version          = optional(string, "1.0.4")
+    chart_ref            = optional(string, "main")
+    instance_type        = optional(string, "t3.medium")
+    iam_instance_profile = optional(string)
+    node_port            = optional(number, 30080)
   })
 }
 
@@ -28,16 +29,17 @@ module "network" {
 }
 
 module "minikube" {
-  source         = "../minikube"
-  name           = local.name
-  vpc_id         = module.network.vpc_id
-  subnet_id      = module.network.public_subnet_id
-  operator_cidr  = var.config.operator_cidr
-  ssh_public_key = var.config.ssh_public_key
-  app_version    = var.config.app_version
-  chart_ref      = var.config.chart_ref
-  instance_type  = var.config.instance_type
-  node_port      = var.config.node_port
+  source               = "../minikube"
+  name                 = local.name
+  vpc_id               = module.network.vpc_id
+  subnet_id            = module.network.public_subnet_id
+  operator_cidr        = var.config.operator_cidr
+  ssh_public_key       = var.config.ssh_public_key
+  app_version          = var.config.app_version
+  chart_ref            = var.config.chart_ref
+  instance_type        = var.config.instance_type
+  iam_instance_profile = var.config.iam_instance_profile
+  node_port            = var.config.node_port
 }
 
 output "public_ip" {

@@ -15,7 +15,7 @@ controller_role=$(terraform -chdir=terraform/eks output -raw controller_role_arn
 controller_version=$(terraform -chdir=terraform/eks output -raw controller_version)
 controller_account=$(terraform -chdir=terraform/eks output -raw controller_service_account)
 operator_cidr=$(terraform -chdir=terraform/eks output -raw operator_cidr)
-repositories=$(terraform -chdir=terraform/eks output -json ecr_repositories)
+repositories=$(terraform -chdir=terraform/ecr output -json ecr_repositories)
 frontend_image=$(jq -er '.frontend' <<< "$repositories")
 backend_image=$(jq -er '.backend' <<< "$repositories")
 

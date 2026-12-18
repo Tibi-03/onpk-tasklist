@@ -40,6 +40,7 @@ resource "aws_instance" "this" {
   associate_public_ip_address = true
   vpc_security_group_ids      = [aws_security_group.this.id]
   key_name                    = aws_key_pair.operator.key_name
+  iam_instance_profile        = var.iam_instance_profile
   user_data_replace_on_change = true
 
   user_data = templatefile("${path.module}/user-data.sh.tftpl", {

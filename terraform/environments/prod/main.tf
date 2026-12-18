@@ -30,12 +30,13 @@ provider "aws" {
 variable "config" {
   description = "Operator access and application release configuration."
   type = object({
-    operator_cidr  = string
-    ssh_public_key = string
-    app_version    = optional(string, "1.0.4")
-    chart_ref      = optional(string, "main")
-    instance_type  = optional(string, "t3.medium")
-    node_port      = optional(number, 30080)
+    operator_cidr        = string
+    ssh_public_key       = string
+    app_version          = optional(string, "1.0.4")
+    chart_ref            = optional(string, "main")
+    instance_type        = optional(string, "t3.medium")
+    iam_instance_profile = optional(string)
+    node_port            = optional(number, 30080)
   })
 }
 

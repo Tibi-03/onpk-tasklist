@@ -40,9 +40,3 @@ variable "operator_cidr" {
     error_message = "Use one operator IPv4 address with a /32 prefix."
   }
 }
-
-variable "existing_github_oidc_provider_arn" {
-  type        = string
-  default     = null
-  description = "Existing GitHub Actions IAM OIDC provider ARN, if already registered in this account."
-}

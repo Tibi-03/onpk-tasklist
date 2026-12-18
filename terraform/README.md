@@ -19,6 +19,7 @@ inside the cluster. The EC2 deployment uses Docker Hub images.
 | `bootstrap-state/` | Creates the shared, encrypted and versioned S3 state bucket. Keep the bootstrap root's local state. |
 | `environments/dev/` | EC2 and Minikube on VPC CIDR `10.30.0.0/16`. Uses state key `tasklist/dev/terraform.tfstate`. |
 | `environments/prod/` | Independent lab environment on VPC CIDR `10.40.0.0/16`. Uses state key `tasklist/prod/terraform.tfstate`. |
+| `ecr/` | Private image repositories and the GitHub Actions OIDC role. Uses state key `tasklist/ecr/terraform.tfstate`. |
 
 Both environments call shared network and Minikube modules. They use S3 native
 locking through `use_lockfile = true`. One environment is enough for the demo.
@@ -110,7 +111,57 @@ Verify that the instance and its root volume have been deleted. Keep the
 state bucket to reuse the environments and retain state history. If you also
 deployed `prod`, repeat the cleanup there using its separate state key.
 
-## Optional EKS, ECR and Ingress demonstration
+## Publish to Amazon ECR
+
+The ECR root manages two private repositories and the IAM role that the
+GitHub Actions workflow uses to publish images. If you already have an IAM
+provider for `token.actions.githubusercontent.com`, set its ARN in
+`existing_github_oidc_provider_arn` using the example variables file.
+
+```bash
+export AWS_PROFILE=onpk
+ONPK_STATE_BUCKET=$(terraform -chdir=terraform/bootstrap-state output -raw bucket_name)
+terraform -chdir=terraform/ecr init -backend-config="bucket=$ONPK_STATE_BUCKET"
+terraform -chdir=terraform/ecr plan -out=ecr.tfplan
+terraform -chdir=terraform/ecr apply ecr.tfplan
+terraform -chdir=terraform/ecr output -raw github_ecr_role_arn
+```
+
+Set the returned role ARN as the GitHub Actions repository variable
+`TASKLIST_ECR_ROLE_ARN`. From `main`, manually run **Publish TaskList images to
+Amazon ECR** for an existing release tag such as `v1.0.4`. The workflow builds
+from that tag and exchanges its GitHub OIDC identity for temporary AWS
+credentials. Verify that both repositories contain the requested image tag
+in the ECR console in `eu-north-1`.
+
+The repositories and their images are deleted when you destroy the ECR root.
+Keep them while any deployment still uses those images.
+
+### Deploy the ECR images to the EC2 lab
+
+Apply the ECR root and read `terraform -chdir=terraform/ecr output -raw
+ec2_pull_instance_profile_name`. Set `iam_instance_profile` in the `config`
+object in your local `terraform/environments/dev/terraform.tfvars` to that
+name. Review the `dev` plan for an in-place EC2 update, then apply it. The
+instance role can pull from the two TaskList repositories.
+
+With [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) installed on EC2, run from
+WSL after pushing the updated Helm charts to GitHub:
+
+```bash
+ONPK_EC2_IP=$(terraform -chdir=terraform/environments/dev output -raw public_ip)
+ONPK_CHART_REF=$(git rev-parse HEAD)
+ssh -i ~/.ssh/onpk-tasklist "ubuntu@$ONPK_EC2_IP" \
+  "bash -s -- 1.0.4 $ONPK_CHART_REF" < terraform/ecr/deploy-ec2.sh
+```
+
+The script uses the instance role to populate an image pull secret and updates
+the frontend and backend releases. It refreshes the secret each time it runs.
+ECR tokens last 12 hours. Re-run the script before pulling again after that time,
+or to restore the ECR deployment after a reboot runs the base bootstrap unit.
+Check `/version` and `/api/info` again after the rollout.
+
+## Optional EKS and Ingress demonstration
 
 The independent `eks/` root creates an EKS cluster with a managed node group
 in private subnets, across a VPC with public and private subnets in two
@@ -124,10 +175,9 @@ EKS, its EC2 worker, the NAT gateway, public addresses and the ALB are billable.
 Create this environment only for the bonus demonstration and destroy it after
 the demo. It can run independently from the EC2 environment.
 
-1. Copy `terraform/eks/terraform.tfvars.example` to
-   `terraform/eks/terraform.tfvars` and set your operator IPv4 `/32`. If your
-   account already has an IAM provider for `token.actions.githubusercontent.com`,
-   supply its ARN via `existing_github_oidc_provider_arn`.
+1. Publish both images to ECR using the steps above. Copy
+   `terraform/eks/terraform.tfvars.example` to `terraform/eks/terraform.tfvars`
+   and set your operator IPv4 `/32`.
 2. Initialize the separate EKS state and review the plan.
 
    ```bash
@@ -137,14 +187,7 @@ the demo. It can run independently from the EC2 environment.
    terraform -chdir=terraform/eks apply eks.tfplan
    ```
 
-3. In the GitHub repository's Actions variables, set `TASKLIST_ECR_ROLE_ARN`
-   to the value from `terraform -chdir=terraform/eks output -raw github_ecr_role_arn`.
-   From `main`, manually run **Publish TaskList images to Amazon ECR** for an
-   existing release tag such as `v1.0.4`. The workflow builds from that tag
-   and uses GitHub OIDC to obtain short-lived AWS credentials for the two ECR
-   repositories. The role ARN is a repository variable.
-4. Once both ECR images are published, deploy from WSL with AWS CLI, Terraform,
-   Helm, kubectl and jq available.
+3. Deploy from WSL with AWS CLI, Terraform, Helm, kubectl and jq available.
 
    ```bash
    bash terraform/eks/deploy.sh 1.0.4
@@ -176,8 +219,7 @@ kubectl --context onpk-eks -n tasklist wait --for=condition=Ready pod \
 ### Clean up EKS
 
 Delete the Ingress while the controller is still running. Confirm in EC2
-that the ALB has disappeared before destroying Terraform resources. The
-ECR repositories belong to this lab and their images are deleted by destroy.
+that the ALB has disappeared before destroying Terraform resources.
 
 ```bash
 kubectl --context onpk-eks -n tasklist delete ingress tasklist --wait=true --timeout=10m
