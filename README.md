@@ -5,6 +5,24 @@ application.
 
 Your job is not to change it. Your job is to package it, deploy it, and ship it.
 
+## ONPK submission overview
+
+| Part | Verified result |
+| --- | --- |
+| [Docker](#onpk-implementation-docker) | Both `1.0.4` images are published on Docker Hub. The README records the non-root checks and the image-size comparison before and after `.dockerignore`. |
+| [Helm](#onpk-implementation-helm) | Three charts ran together on Minikube. Requests over separate connections reached all three backend replicas. Each chart has a values schema, resource settings, and probes. |
+| [CI/CD](#verified-rollout) | Pushing `v1.0.4` triggered GitHub Actions. Flux reconciled the Helm releases, and both endpoints reported the new version. |
+| [AWS](terraform/README.md#recorded-verification) | Terraform deployed `dev` to EC2 with Minikube in `eu-north-1`. The lab used S3 state locking and automatic bootstrap through `user_data`. Both private ECR images were deployed and the backend reported `databaseConnected: true`. |
+
+The recorded AWS verification includes the successful ECR workflow, the
+rollout results, and the task create, complete, and delete test. The EC2
+demo restricted inbound SSH and application traffic to the operator's IPv4
+address. The AWS guide explains how to reproduce the demo with your own IP.
+
+`prod` is provided as a separate Terraform configuration. [EKS](terraform/README.md#optional-eks-configuration)
+is a draft that reached the planning stage. The verified AWS deployment ran
+on EC2 with Minikube.
+
 ## The three tiers
 
 ```
@@ -296,8 +314,9 @@ and the backend should report `databaseConnected: true`.
 ### Verified rollout
 
 The Minikube deployment started at `1.0.3`. Pushing Git tag `v1.0.4` triggered
-GitHub Actions run #3. Both the publish and promotion jobs succeeded. The
-workflow published the two Docker Hub images with tag `1.0.4` and recorded
+[GitHub Actions run #3](https://github.com/Tibi-03/onpk-tasklist/actions/runs/49353916914).
+Both the publish and promotion jobs succeeded. The workflow published the two
+Docker Hub images with tag `1.0.4` and recorded
 `VERSION=1.0.4` on `main`. Flux reconciled both Helm releases automatically.
 
 | Endpoint | Observed result after rollout |
@@ -311,5 +330,16 @@ again restored access to the frontend on port `3003`.
 
 ## ONPK implementation: AWS
 
-See the [AWS deployment guide](terraform/README.md) for the modular Terraform
-configuration, state bootstrap, EC2 deployment, verification, and cleanup.
+TaskList was deployed in `eu-north-1` on EC2 with Minikube. Terraform created
+the network and instance, and `user_data` installed the tools and deployed the
+three Helm releases. The `dev` and `prod` configurations share modules and
+use separate S3 state keys with locking. The demo used `dev`.
+
+[GitHub Actions published both TaskList images to Amazon ECR](https://github.com/Tibi-03/onpk-tasklist/actions/runs/50295547266)
+using GitHub OIDC. The EC2 instance used its own IAM role to pull both images.
+After the rollout, `/version` and `/api/info` reported `1.0.4`, and the backend
+reported `databaseConnected: true`.
+
+See the [AWS deployment guide](terraform/README.md) for the
+[recorded verification](terraform/README.md#recorded-verification),
+reproduction steps, and cleanup. The EC2 route is the verified cloud deployment.
